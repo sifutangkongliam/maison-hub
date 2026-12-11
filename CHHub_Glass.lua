@@ -1,123 +1,350 @@
-local BlekLib = loadstring(game:HttpGet("https://raw.githubusercontent.com/RobloxHackingProject/CHHub/main/lib/library.lua"))()
+--[[
+	Gremory Glass Hub
+	Features: Fly, Infinite Jump
+	UI: custom liquid-glass style (no external library)
+]]
 
---Services / Locals
-local runService = game:GetService("RunService")
-local uis = game:GetService("UserInputService")
-local players = game:GetService("Players")
-local lp = players.LocalPlayer
+local VERSION = "1.0.0"
+local TOGGLE_KEY = Enum.KeyCode.F
 
---Keybind
-BlekLib:SetUIBind(Enum.KeyCode.F)
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local Lighting = game:GetService("Lighting")
+local lp = Players.LocalPlayer
 
-local win = BlekLib:Create({
-    Name = "CH Hub",
-    StartupSound = {
-        Toggle = false,
-        SoundID = "rbxassetid://6958727243",
-        TimePosition = 1
-    }
+-- Remove the previous copy if the script is executed again
+if getgenv and getgenv().GremoryGlassCleanup then
+	pcall(getgenv().GremoryGlassCleanup)
+end
+
+local connections = {}
+local function bind(conn)
+	table.insert(connections, conn)
+	return conn
+end
+
+----------------------------------------------------------------
+-- UI helpers
+----------------------------------------------------------------
+local function new(class, props, children)
+	local inst = Instance.new(class)
+	local parent = props.Parent
+	props.Parent = nil
+	for k, v in pairs(props) do
+		inst[k] = v
+	end
+	for _, c in ipairs(children or {}) do
+		c.Parent = inst
+	end
+	inst.Parent = parent
+	return inst
+end
+
+local function tween(obj, props, t)
+	TweenService:Create(obj, TweenInfo.new(t or 0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props):Play()
+end
+
+-- Frosted / liquid glass look: translucent fill, soft sheen, bright rim
+local function glass(frame, radius, strong)
+	frame.BackgroundColor3 = Color3.fromRGB(235, 242, 255)
+	frame.BackgroundTransparency = strong and 0.72 or 0.84
+	frame.BorderSizePixel = 0
+
+	new("UICorner", { CornerRadius = UDim.new(0, radius), Parent = frame })
+
+	new("UIGradient", {
+		Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(170, 200, 255)),
+		Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.0),
+			NumberSequenceKeypoint.new(0.5, 0.25),
+			NumberSequenceKeypoint.new(1, 0.1),
+		}),
+		Rotation = 35,
+		Parent = frame,
+	})
+
+	local stroke = new("UIStroke", {
+		Color = Color3.new(1, 1, 1),
+		Thickness = 1.2,
+		Transparency = 0.2,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+		Parent = frame,
+	})
+	new("UIGradient", {
+		Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.1),
+			NumberSequenceKeypoint.new(0.5, 0.85),
+			NumberSequenceKeypoint.new(1, 0.2),
+		}),
+		Rotation = 45,
+		Parent = stroke,
+	})
+end
+
+local function label(props)
+	local base = {
+		BackgroundTransparency = 1,
+		Font = Enum.Font.GothamMedium,
+		TextColor3 = Color3.new(1, 1, 1),
+		TextSize = 14,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextStrokeTransparency = 0.85,
+		TextStrokeColor3 = Color3.fromRGB(20, 30, 60),
+	}
+	for k, v in pairs(props) do
+		base[k] = v
+	end
+	return new("TextLabel", base)
+end
+
+----------------------------------------------------------------
+-- Window
+----------------------------------------------------------------
+local guiParent = (gethui and gethui()) or lp:WaitForChild("PlayerGui")
+
+local gui = new("ScreenGui", {
+	Name = "GremoryGlass",
+	ResetOnSpawn = false,
+	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+	Parent = guiParent,
 })
 
---Tabs
-local exploittab = win:Tab('Exploits')
-local movementtab = win:Tab('Movement')
-local esptab = win:Tab('Esp')
-local teleporttab = win:Tab('Teleports')
-local settings = win:Tab('Settings')
-local credits = win:Tab('Credits')
+local blur = new("BlurEffect", { Name = "GremoryBlur", Size = 14, Enabled = false, Parent = Lighting })
 
+local main = new("Frame", {
+	Name = "Main",
+	Size = UDim2.new(0, 320, 0, 0),
+	AutomaticSize = Enum.AutomaticSize.Y,
+	Position = UDim2.new(0.5, -160, 0.5, -150),
+	Parent = gui,
+})
+glass(main, 22, true)
+new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Parent = main })
 
---ExploitTab
-exploittab:Toggle('Walk On Water', function(bool)
-	local water = game.Workspace.WaterLevel
-	if not bool then
-		water.CanCollide = false
-		water.Size = Vector3.new(10, 1, 10)
-	else
-		water.CanCollide = true
-		water.Size = Vector3.new(1000, 1, 1000)
+-- Title bar (drag handle)
+local topbar = new("Frame", {
+	Size = UDim2.new(1, 0, 0, 48),
+	BackgroundTransparency = 1,
+	LayoutOrder = 1,
+	Parent = main,
+})
+label({
+	Text = "Gremory Hub",
+	Font = Enum.Font.GothamBold,
+	TextSize = 17,
+	Position = UDim2.new(0, 18, 0, 0),
+	Size = UDim2.new(1, -70, 1, 0),
+	Parent = topbar,
+})
+
+local closeBtn = new("TextButton", {
+	Text = "×",
+	Font = Enum.Font.GothamBold,
+	TextSize = 20,
+	TextColor3 = Color3.new(1, 1, 1),
+	AutoButtonColor = false,
+	Size = UDim2.new(0, 28, 0, 28),
+	Position = UDim2.new(1, -40, 0.5, -14),
+	Parent = topbar,
+})
+glass(closeBtn, 14, false)
+
+local dragging, dragStart, startPos
+bind(topbar.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		dragStart = input.Position
+		startPos = main.Position
 	end
-end)
+end))
+bind(UIS.InputChanged:Connect(function(input)
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		local d = input.Position - dragStart
+		main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+	end
+end))
+bind(UIS.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = false
+	end
+end))
 
-exploittab:Toggle('Solid Island', function(bool)
-	for _, v in pairs(game.Workspace:GetDescendants()) do
-		if v.Name == 'LowerRocks' then
-			v.CanCollide = bool
+-- Content area
+local content = new("Frame", {
+	Size = UDim2.new(1, 0, 0, 0),
+	AutomaticSize = Enum.AutomaticSize.Y,
+	BackgroundTransparency = 1,
+	LayoutOrder = 2,
+	Parent = main,
+})
+new("UIPadding", {
+	PaddingLeft = UDim.new(0, 14),
+	PaddingRight = UDim.new(0, 14),
+	PaddingBottom = UDim.new(0, 14),
+	Parent = content,
+})
+new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 8), Parent = content })
+
+local order = 0
+local function nextOrder()
+	order += 1
+	return order
+end
+
+local function addSection(text)
+	label({
+		Text = string.upper(text),
+		TextSize = 11,
+		TextTransparency = 0.25,
+		Size = UDim2.new(1, 0, 0, 16),
+		LayoutOrder = nextOrder(),
+		Parent = content,
+	})
+end
+
+local function addToggle(text, callback)
+	local row = new("Frame", {
+		Size = UDim2.new(1, 0, 0, 42),
+		LayoutOrder = nextOrder(),
+		Parent = content,
+	})
+	glass(row, 14, false)
+
+	label({
+		Text = text,
+		Position = UDim2.new(0, 14, 0, 0),
+		Size = UDim2.new(1, -80, 1, 0),
+		Parent = row,
+	})
+
+	local track = new("TextButton", {
+		Text = "",
+		AutoButtonColor = false,
+		Size = UDim2.new(0, 44, 0, 24),
+		Position = UDim2.new(1, -58, 0.5, -12),
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		BackgroundTransparency = 0.7,
+		BorderSizePixel = 0,
+		Parent = row,
+	})
+	new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = track })
+	new("UIStroke", { Color = Color3.new(1, 1, 1), Transparency = 0.45, Thickness = 1, Parent = track })
+
+	local knob = new("Frame", {
+		Size = UDim2.new(0, 18, 0, 18),
+		Position = UDim2.new(0, 3, 0.5, -9),
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		BorderSizePixel = 0,
+		Parent = track,
+	})
+	new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = knob })
+
+	local state = false
+	local api = {}
+
+	function api.Set(v, silent)
+		state = v
+		if v then
+			tween(track, { BackgroundColor3 = Color3.fromRGB(110, 200, 255), BackgroundTransparency = 0.15 })
+			tween(knob, { Position = UDim2.new(1, -21, 0.5, -9) })
+		else
+			tween(track, { BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.7 })
+			tween(knob, { Position = UDim2.new(0, 3, 0.5, -9) })
+		end
+		if not silent then
+			pcall(callback, v)
 		end
 	end
-end)
 
-local farmEvent, oldPos
-exploittab:Toggle('Autofarm', function(bool)
-	if bool then
-		oldPos = lp.Character.HumanoidRootPart.CFrame
-		farmEvent = runService.RenderStepped:Connect(function()
-			local chr = lp.Character
-			if chr and chr:FindFirstChild("HumanoidRootPart") then
-				chr.HumanoidRootPart.CFrame = CFrame.new(-278, 159, 342)
-			end
-		end)
-	else
-		if farmEvent then
-			farmEvent:Disconnect()
-			farmEvent = nil
-		end
-		if oldPos and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart") then
-			lp.Character.HumanoidRootPart.CFrame = oldPos
-		end
+	function api.Get()
+		return state
 	end
-end)
 
-exploittab:Button('Launch Rocket', function()
-	pcall(function()
-		fireclickdetector(game:GetService("Workspace").Structure["Launch Land"]["SPACESHIP!!"].Shuttle.IgnitionButton.ClickDetector)
-		fireclickdetector(game:GetService("Workspace").Structure["Launch Land"].RocketStand.ConsoleLower.ReleaseButtonLower.ClickDetector)
-		fireclickdetector(game:GetService("Workspace").Structure["Launch Land"].RocketStand.ConsoleUpper.ReleaseButtonUpper.ClickDetector)
-		fireclickdetector(game:GetService("Workspace").Structure["Launch Land"].LoadingTower.Console.ReleaseEntryBridge.ClickDetector)
-	end)
-end)
+	bind(track.MouseButton1Click:Connect(function()
+		api.Set(not state)
+	end))
 
-exploittab:Button('Say Current Disaster', function()
-	pcall(function()
-		game:GetService("TextChatService").TextChannels.RBXGeneral:SendAsync(lp.Character.SurvivalTag.Value)
-	end)
-end)
+	return api
+end
 
-exploittab:Slider('Gravity', 196, 0, 196, function(a)
-	game.Workspace.Gravity = a
-end)
+local function addSlider(text, default, min, max, callback)
+	local row = new("Frame", {
+		Size = UDim2.new(1, 0, 0, 58),
+		LayoutOrder = nextOrder(),
+		Parent = content,
+	})
+	glass(row, 14, false)
 
-exploittab:Button('Remove Sandstorm UI', function()
-	pcall(function()
-		lp.PlayerGui.SandStormGui:Destroy()
-	end)
-end)
+	label({
+		Text = text,
+		Position = UDim2.new(0, 14, 0, 6),
+		Size = UDim2.new(0.6, 0, 0, 22),
+		Parent = row,
+	})
+	local valueLabel = label({
+		Text = tostring(default),
+		TextXAlignment = Enum.TextXAlignment.Right,
+		Position = UDim2.new(0.5, 0, 0, 6),
+		Size = UDim2.new(0.5, -14, 0, 22),
+		Parent = row,
+	})
 
-exploittab:Button('Remove Blizzard UI', function()
-	pcall(function()
-		lp.PlayerGui.BlizzardGui:Destroy()
-	end)
-end)
+	local track = new("TextButton", {
+		Text = "",
+		AutoButtonColor = false,
+		Size = UDim2.new(1, -28, 0, 8),
+		Position = UDim2.new(0, 14, 0, 38),
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		BackgroundTransparency = 0.7,
+		BorderSizePixel = 0,
+		Parent = row,
+	})
+	new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = track })
 
-exploittab:Button('Remove Ads', function()
-	pcall(function()
-		game:GetService("Workspace").BillboardAd:Destroy()
-		game:GetService("Workspace").ForwardPortal:Destroy()
-	end)
-end)
+	local fill = new("Frame", {
+		Size = UDim2.new((default - min) / (max - min), 0, 1, 0),
+		BackgroundColor3 = Color3.fromRGB(110, 200, 255),
+		BackgroundTransparency = 0.1,
+		BorderSizePixel = 0,
+		Parent = track,
+	})
+	new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = fill })
 
-
---MovementTab
-movementtab:Slider('WalkSpeed', 16, 16, 50, function(a)
-	local chr = lp.Character
-	if chr and chr:FindFirstChildOfClass("Humanoid") then
-		chr:FindFirstChildOfClass("Humanoid").WalkSpeed = a
+	local sliding = false
+	local function update(x)
+		local rel = math.clamp((x - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
+		local v = math.floor(min + (max - min) * rel + 0.5)
+		fill.Size = UDim2.new(rel, 0, 1, 0)
+		valueLabel.Text = tostring(v)
+		pcall(callback, v)
 	end
-end)
 
--- Fly (WASD to move, Space = up, LeftShift = down)
+	bind(track.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			sliding = true
+			update(input.Position.X)
+		end
+	end))
+	bind(UIS.InputChanged:Connect(function(input)
+		if sliding and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			update(input.Position.X)
+		end
+	end))
+	bind(UIS.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			sliding = false
+		end
+	end))
+end
+
+----------------------------------------------------------------
+-- Feature: Fly  (WASD = move, Space = up, LeftShift = down)
+----------------------------------------------------------------
 local flySpeed = 50
 local flyConn, flyVelocity, flyGyro
+local flyToggle
 
 local function stopFly()
 	if flyConn then
@@ -139,16 +366,14 @@ local function stopFly()
 	end
 end
 
-movementtab:Toggle('Fly', function(bool)
-	if not bool then
-		stopFly()
-		return
-	end
-
+local function startFly()
 	local chr = lp.Character
 	local hrp = chr and chr:FindFirstChild("HumanoidRootPart")
 	local hum = chr and chr:FindFirstChildOfClass("Humanoid")
-	if not (hrp and hum) then return end
+	if not (hrp and hum) then
+		if flyToggle then flyToggle.Set(false, true) end
+		return
+	end
 
 	stopFly()
 
@@ -165,115 +390,111 @@ movementtab:Toggle('Fly', function(bool)
 
 	hum.PlatformStand = true
 
-	flyConn = runService.RenderStepped:Connect(function()
+	flyConn = RunService.RenderStepped:Connect(function()
 		local cam = workspace.CurrentCamera
 		local dir = Vector3.zero
 
-		if uis:IsKeyDown(Enum.KeyCode.W) then dir += cam.CFrame.LookVector end
-		if uis:IsKeyDown(Enum.KeyCode.S) then dir -= cam.CFrame.LookVector end
-		if uis:IsKeyDown(Enum.KeyCode.D) then dir += cam.CFrame.RightVector end
-		if uis:IsKeyDown(Enum.KeyCode.A) then dir -= cam.CFrame.RightVector end
-		if uis:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.new(0, 1, 0) end
-		if uis:IsKeyDown(Enum.KeyCode.LeftShift) then dir -= Vector3.new(0, 1, 0) end
+		if UIS:IsKeyDown(Enum.KeyCode.W) then dir += cam.CFrame.LookVector end
+		if UIS:IsKeyDown(Enum.KeyCode.S) then dir -= cam.CFrame.LookVector end
+		if UIS:IsKeyDown(Enum.KeyCode.D) then dir += cam.CFrame.RightVector end
+		if UIS:IsKeyDown(Enum.KeyCode.A) then dir -= cam.CFrame.RightVector end
+		if UIS:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.new(0, 1, 0) end
+		if UIS:IsKeyDown(Enum.KeyCode.LeftShift) then dir -= Vector3.new(0, 1, 0) end
 
-		if dir.Magnitude > 0 then
-			flyVelocity.Velocity = dir.Unit * flySpeed
-		else
-			flyVelocity.Velocity = Vector3.zero
+		-- Touch / joystick fallback (flat movement only)
+		if dir.Magnitude == 0 and hum.MoveDirection.Magnitude > 0 then
+			dir = hum.MoveDirection
 		end
+
+		flyVelocity.Velocity = dir.Magnitude > 0 and dir.Unit * flySpeed or Vector3.zero
 		flyGyro.CFrame = cam.CFrame
 	end)
-end)
+end
 
-movementtab:Slider('Fly Speed', 50, 10, 150, function(a)
-	flySpeed = a
-end)
-
--- Infinite Jump
+----------------------------------------------------------------
+-- Feature: Infinite Jump
+----------------------------------------------------------------
 local jumpConn
-movementtab:Toggle('Infinite Jump', function(bool)
-	if bool then
-		jumpConn = uis.JumpRequest:Connect(function()
+local function setInfiniteJump(on)
+	if on then
+		if jumpConn then return end
+		jumpConn = UIS.JumpRequest:Connect(function()
 			local chr = lp.Character
 			local hum = chr and chr:FindFirstChildOfClass("Humanoid")
 			if hum then
 				hum:ChangeState(Enum.HumanoidStateType.Jumping)
 			end
 		end)
-	else
-		if jumpConn then
-			jumpConn:Disconnect()
-			jumpConn = nil
-		end
-	end
-end)
-
-
---EspTab
-local espConn
-local function removeEsp()
-	for _, v in pairs(players:GetPlayers()) do
-		local chr = v.Character
-		local esp = chr and chr:FindFirstChild("Lol")
-		if esp then esp:Destroy() end
+	elseif jumpConn then
+		jumpConn:Disconnect()
+		jumpConn = nil
 	end
 end
 
-esptab:Toggle('Player ESP', function(bool)
-	if bool then
-		espConn = runService.RenderStepped:Connect(function()
-			for _, v in pairs(players:GetPlayers()) do
-				local chr = v.Character
-				if chr and not chr:FindFirstChild("Lol") then
-					local esp = Instance.new("Highlight")
-					esp.Name = "Lol"
-					esp.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-					esp.FillColor = Color3.fromRGB(0, 0, 255)
-					esp.Parent = chr
-				end
-			end
-		end)
+----------------------------------------------------------------
+-- Build menu
+----------------------------------------------------------------
+addSection("Movement")
+
+flyToggle = addToggle("Fly", function(on)
+	if on then
+		startFly()
 	else
-		if espConn then
-			espConn:Disconnect()
-			espConn = nil
-		end
-		removeEsp()
+		stopFly()
 	end
 end)
 
-
---TeleportTab
-teleporttab:Button('Island', function()
-	lp.Character.HumanoidRootPart.CFrame = CFrame.new(-108, 49, 0)
+addSlider("Fly Speed", flySpeed, 10, 150, function(v)
+	flySpeed = v
 end)
 
-teleporttab:Button('Tower', function()
-	lp.Character.HumanoidRootPart.CFrame = CFrame.new(-264, 196, 288)
+addToggle("Infinite Jump", setInfiniteJump)
+
+addSection("Interface")
+
+local blurToggle = addToggle("Glass Blur", function(on)
+	blur.Enabled = on and main.Visible
 end)
 
+local footer = label({
+	Text = "Made by Gremory  •  v" .. VERSION .. "  •  " .. TOGGLE_KEY.Name .. " to hide",
+	TextSize = 11,
+	TextTransparency = 0.3,
+	TextXAlignment = Enum.TextXAlignment.Center,
+	Size = UDim2.new(1, 0, 0, 20),
+	LayoutOrder = nextOrder(),
+	Parent = content,
+})
 
---Settings
-settings:Button('Destroy GUI', function()
+----------------------------------------------------------------
+-- Show / hide, respawn, cleanup
+----------------------------------------------------------------
+bind(UIS.InputBegan:Connect(function(input, processed)
+	if processed then return end
+	if input.KeyCode == TOGGLE_KEY then
+		main.Visible = not main.Visible
+		blur.Enabled = blurToggle.Get() and main.Visible
+	end
+end))
+
+bind(lp.CharacterAdded:Connect(function()
 	stopFly()
-	if jumpConn then jumpConn:Disconnect() end
-	if espConn then espConn:Disconnect() end
-	if farmEvent then farmEvent:Disconnect() end
-	removeEsp()
-	win:Exit()
-end)
+	flyToggle.Set(false, true)
+end))
 
+local function cleanup()
+	stopFly()
+	setInfiniteJump(false)
+	for _, c in ipairs(connections) do
+		pcall(function() c:Disconnect() end)
+	end
+	table.clear(connections)
+	pcall(function() blur:Destroy() end)
+	pcall(function() gui:Destroy() end)
+end
 
---Credits
-credits:Label('GUI Library made by:')
-credits:Label('laderite / https://github.com/laderite')
-credits:Label(' ')
-credits:Label('Toggle GUI code by:')
-credits:Label('TRHP / that one guy | joe123')
-credits:Label(' ')
-credits:Label('Fly + Infinite Jump update by:')
-credits:Label('Gremory')
-credits:Label(' ')
-credits:Label('Special thank you to:')
-credits:Label('My alternative personalities')
-credits:Label(tostring(lp.Name) .. " / You :)")
+bind(closeBtn.MouseButton1Click:Connect(cleanup))
+
+if getgenv then
+	getgenv().GremoryGlassCleanup = cleanup
+end
