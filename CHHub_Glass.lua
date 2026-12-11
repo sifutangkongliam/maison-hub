@@ -1,11 +1,13 @@
 --[[
-	Gremory Glass Hub  v1.2.0
+	Gremory Glass Hub  v1.3.0
 	Features: Fly, Infinite Jump, WalkSpeed, custom hide key
 	UI: liquid glass, sidebar tabs, animations
 ]]
 
-local VERSION = "1.2.0"
+local VERSION = "1.3.0"
 local TOGGLE_KEY = Enum.KeyCode.F
+local UPDATE_URL = "https://raw.githubusercontent.com/sifutangkongliam/maison-hub/main/CHHub_Glass.lua"
+local autoUpdate = true
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -745,6 +747,11 @@ blurToggle = addToggle(settingsTab, "Glass Blur", function(on)
 	blur.Enabled = on and isOpen
 end)
 
+local updateToggle = addToggle(settingsTab, "Auto Update", function(on)
+	autoUpdate = on
+end)
+updateToggle.Set(true, true)
+
 local hintLabel
 addKeybind(settingsTab, "Hide UI Key", TOGGLE_KEY, function(key)
 	TOGGLE_KEY = key
@@ -849,3 +856,28 @@ end
 -- Start on the first tab and play the opening animation
 selectTab(movementTab)
 setOpen(true)
+
+----------------------------------------------------------------
+-- Auto update: checks GitHub every minute and reloads when the version changes
+----------------------------------------------------------------
+task.spawn(function()
+	while gui.Parent do
+		task.wait(60)
+		if autoUpdate and gui.Parent then
+			local ok, src = pcall(function()
+				return game:HttpGet(UPDATE_URL .. "?t=" .. tostring(os.time()))
+			end)
+			if ok and type(src) == "string" then
+				local v = src:match('local VERSION = "([^"]+)"')
+				if v and v ~= VERSION then
+					local fn = loadstring(src)
+					if fn then
+						cleanup()
+						fn()
+					end
+					return
+				end
+			end
+		end
+	end
+end)
