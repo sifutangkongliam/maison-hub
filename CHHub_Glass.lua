@@ -1,10 +1,10 @@
 --[[
-	Gremory Glass Hub
+	Gremory Glass Hub  v1.2.0
 	Features: Fly, Infinite Jump, WalkSpeed, custom hide key
-	UI: custom liquid-glass style (no external library)
+	UI: liquid glass, sidebar tabs, animations
 ]]
 
-local VERSION = "1.1.0"
+local VERSION = "1.2.0"
 local TOGGLE_KEY = Enum.KeyCode.F
 
 local Players = game:GetService("Players")
@@ -42,14 +42,20 @@ local function new(class, props, children)
 	return inst
 end
 
-local function tween(obj, props, t)
-	TweenService:Create(obj, TweenInfo.new(t or 0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props):Play()
+local function tween(obj, props, t, style, dir)
+	local tw = TweenService:Create(
+		obj,
+		TweenInfo.new(t or 0.18, style or Enum.EasingStyle.Quad, dir or Enum.EasingDirection.Out),
+		props
+	)
+	tw:Play()
+	return tw
 end
 
--- Frosted / liquid glass look: translucent fill, soft sheen, bright rim
-local function glass(frame, radius, strong)
+-- Frosted / liquid glass look. Returns the rim gradient (used for the shimmer).
+local function glass(frame, radius, baseTransparency)
 	frame.BackgroundColor3 = Color3.fromRGB(235, 242, 255)
-	frame.BackgroundTransparency = strong and 0.72 or 0.84
+	frame.BackgroundTransparency = baseTransparency or 0.84
 	frame.BorderSizePixel = 0
 
 	new("UICorner", { CornerRadius = UDim.new(0, radius), Parent = frame })
@@ -72,7 +78,8 @@ local function glass(frame, radius, strong)
 		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 		Parent = frame,
 	})
-	new("UIGradient", {
+
+	return new("UIGradient", {
 		Transparency = NumberSequence.new({
 			NumberSequenceKeypoint.new(0, 0.1),
 			NumberSequenceKeypoint.new(0.5, 0.85),
@@ -99,6 +106,30 @@ local function label(props)
 	return new("TextLabel", base)
 end
 
+-- Row brightens slightly when the mouse is over it
+local function hoverable(frame, normal, hover)
+	bind(frame.MouseEnter:Connect(function()
+		tween(frame, { BackgroundTransparency = hover }, 0.15)
+	end))
+	bind(frame.MouseLeave:Connect(function()
+		tween(frame, { BackgroundTransparency = normal }, 0.2)
+	end))
+end
+
+-- Button shrinks a little while pressed
+local function pressable(btn)
+	local scale = new("UIScale", { Scale = 1, Parent = btn })
+	bind(btn.MouseButton1Down:Connect(function()
+		tween(scale, { Scale = 0.92 }, 0.1)
+	end))
+	bind(btn.MouseButton1Up:Connect(function()
+		tween(scale, { Scale = 1 }, 0.25, Enum.EasingStyle.Back)
+	end))
+	bind(btn.MouseLeave:Connect(function()
+		tween(scale, { Scale = 1 }, 0.15)
+	end))
+end
+
 ----------------------------------------------------------------
 -- Window
 ----------------------------------------------------------------
@@ -113,21 +144,31 @@ local gui = new("ScreenGui", {
 
 local blur = new("BlurEffect", { Name = "GremoryBlur", Size = 14, Enabled = false, Parent = Lighting })
 
-local main = new("Frame", {
+-- CanvasGroup lets the whole window fade in and out together
+local main = new("CanvasGroup", {
 	Name = "Main",
-	Size = UDim2.new(0, 320, 0, 0),
-	AutomaticSize = Enum.AutomaticSize.Y,
-	Position = UDim2.new(0.5, -160, 0.5, -150),
+	Size = UDim2.new(0, 500, 0, 330),
+	Position = UDim2.new(0.5, -250, 0.5, -165),
+	GroupTransparency = 1,
+	Visible = false,
 	Parent = gui,
 })
-glass(main, 22, true)
-new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Parent = main })
+local rimGradient = glass(main, 22, 0.72)
+local mainScale = new("UIScale", { Scale = 0.9, Parent = main })
+
+-- Slowly rotating rim light gives the "liquid" shimmer
+local rimRotation = 45
+bind(RunService.RenderStepped:Connect(function(dt)
+	if main.Visible then
+		rimRotation = (rimRotation + dt * 20) % 360
+		rimGradient.Rotation = rimRotation
+	end
+end))
 
 -- Title bar (drag handle)
 local topbar = new("Frame", {
 	Size = UDim2.new(1, 0, 0, 48),
 	BackgroundTransparency = 1,
-	LayoutOrder = 1,
 	Parent = main,
 })
 label({
@@ -135,21 +176,28 @@ label({
 	Font = Enum.Font.GothamBold,
 	TextSize = 17,
 	Position = UDim2.new(0, 18, 0, 0),
-	Size = UDim2.new(1, -70, 1, 0),
+	Size = UDim2.new(1, -100, 1, 0),
 	Parent = topbar,
 })
 
-local closeBtn = new("TextButton", {
-	Text = "×",
-	Font = Enum.Font.GothamBold,
-	TextSize = 20,
-	TextColor3 = Color3.new(1, 1, 1),
-	AutoButtonColor = false,
-	Size = UDim2.new(0, 28, 0, 28),
-	Position = UDim2.new(1, -40, 0.5, -14),
-	Parent = topbar,
-})
-glass(closeBtn, 14, false)
+local function topButton(text, xOffset)
+	local b = new("TextButton", {
+		Text = text,
+		Font = Enum.Font.GothamBold,
+		TextSize = 18,
+		TextColor3 = Color3.new(1, 1, 1),
+		AutoButtonColor = false,
+		Size = UDim2.new(0, 28, 0, 28),
+		Position = UDim2.new(1, xOffset, 0.5, -14),
+		Parent = topbar,
+	})
+	glass(b, 14, 0.84)
+	pressable(b)
+	hoverable(b, 0.84, 0.7)
+	return b
+end
+local closeBtn = topButton("×", -40)
+local hideBtn = topButton("–", -74)
 
 local dragging, dragStart, startPos
 bind(topbar.InputBegan:Connect(function(input)
@@ -171,46 +219,173 @@ bind(UIS.InputEnded:Connect(function(input)
 	end
 end))
 
--- Content area
-local content = new("Frame", {
-	Size = UDim2.new(1, 0, 0, 0),
-	AutomaticSize = Enum.AutomaticSize.Y,
-	BackgroundTransparency = 1,
-	LayoutOrder = 2,
+----------------------------------------------------------------
+-- Sidebar column (tabs) + page area
+----------------------------------------------------------------
+local sidebar = new("Frame", {
+	Position = UDim2.new(0, 12, 0, 52),
+	Size = UDim2.new(0, 120, 1, -64),
 	Parent = main,
 })
-new("UIPadding", {
-	PaddingLeft = UDim.new(0, 14),
-	PaddingRight = UDim.new(0, 14),
-	PaddingBottom = UDim.new(0, 14),
-	Parent = content,
-})
-new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 8), Parent = content })
+glass(sidebar, 16, 0.88)
 
-local order = 0
-local function nextOrder()
-	order = order + 1
-	return order
+local highlight = new("Frame", {
+	Size = UDim2.new(1, -16, 0, 36),
+	Position = UDim2.new(0, 8, 0, 8),
+	BackgroundColor3 = Color3.new(1, 1, 1),
+	BackgroundTransparency = 0.65,
+	BorderSizePixel = 0,
+	ZIndex = 1,
+	Parent = sidebar,
+})
+new("UICorner", { CornerRadius = UDim.new(0, 12), Parent = highlight })
+new("UIStroke", { Color = Color3.new(1, 1, 1), Transparency = 0.5, Thickness = 1, Parent = highlight })
+
+label({
+	Text = "v" .. VERSION,
+	TextSize = 11,
+	TextTransparency = 0.35,
+	TextXAlignment = Enum.TextXAlignment.Center,
+	Position = UDim2.new(0, 0, 1, -24),
+	Size = UDim2.new(1, 0, 0, 18),
+	Parent = sidebar,
+})
+
+local pageArea = new("Frame", {
+	Position = UDim2.new(0, 144, 0, 52),
+	Size = UDim2.new(1, -156, 1, -64),
+	BackgroundTransparency = 1,
+	ClipsDescendants = true,
+	Parent = main,
+})
+
+local tabs = {}
+local currentTab
+
+local function selectTab(tab)
+	if currentTab == tab then return end
+	local old = currentTab
+	currentTab = tab
+
+	tween(highlight, { Position = UDim2.new(0, 8, 0, 8 + (tab.index - 1) * 42) }, 0.3, Enum.EasingStyle.Back)
+
+	for _, t in ipairs(tabs) do
+		tween(t.button, { TextTransparency = (t == tab) and 0 or 0.4 }, 0.2)
+	end
+
+	if old then
+		tween(old.group, { GroupTransparency = 1 }, 0.12)
+		task.delay(0.12, function()
+			if currentTab ~= old then
+				old.group.Visible = false
+			end
+		end)
+	end
+
+	tab.group.Visible = true
+	tab.group.GroupTransparency = 1
+	tab.group.Position = UDim2.new(0, 0, 0, 14)
+	tween(tab.group, { GroupTransparency = 0, Position = UDim2.new(0, 0, 0, 0) }, 0.3)
 end
 
-local function addSection(text)
+local function createTab(name)
+	local index = #tabs + 1
+
+	local btn = new("TextButton", {
+		Text = name,
+		Font = Enum.Font.GothamMedium,
+		TextSize = 14,
+		TextColor3 = Color3.new(1, 1, 1),
+		TextTransparency = 0.4,
+		TextStrokeTransparency = 0.85,
+		BackgroundTransparency = 1,
+		AutoButtonColor = false,
+		Size = UDim2.new(1, -16, 0, 36),
+		Position = UDim2.new(0, 8, 0, 8 + (index - 1) * 42),
+		ZIndex = 2,
+		Parent = sidebar,
+	})
+
+	local group = new("CanvasGroup", {
+		Size = UDim2.new(1, 0, 1, 0),
+		BackgroundTransparency = 1,
+		Visible = false,
+		Parent = pageArea,
+	})
+
+	local scroll = new("ScrollingFrame", {
+		Size = UDim2.new(1, 0, 1, 0),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ScrollBarThickness = 3,
+		ScrollBarImageColor3 = Color3.new(1, 1, 1),
+		ScrollBarImageTransparency = 0.4,
+		CanvasSize = UDim2.new(0, 0, 0, 0),
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		Parent = group,
+	})
+	new("UIPadding", { PaddingRight = UDim.new(0, 8), PaddingBottom = UDim.new(0, 4), Parent = scroll })
+	new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 8), Parent = scroll })
+
+	local tab = { name = name, index = index, button = btn, group = group, page = scroll, order = 0 }
+	table.insert(tabs, tab)
+
+	bind(btn.MouseButton1Click:Connect(function()
+		selectTab(tab)
+	end))
+	bind(btn.MouseEnter:Connect(function()
+		if currentTab ~= tab then
+			tween(btn, { TextTransparency = 0.15 }, 0.15)
+		end
+	end))
+	bind(btn.MouseLeave:Connect(function()
+		if currentTab ~= tab then
+			tween(btn, { TextTransparency = 0.4 }, 0.15)
+		end
+	end))
+
+	return tab
+end
+
+local function nextOrder(tab)
+	tab.order = tab.order + 1
+	return tab.order
+end
+
+----------------------------------------------------------------
+-- Controls
+----------------------------------------------------------------
+local function addSection(tab, text)
 	label({
 		Text = string.upper(text),
 		TextSize = 11,
 		TextTransparency = 0.25,
 		Size = UDim2.new(1, 0, 0, 16),
-		LayoutOrder = nextOrder(),
-		Parent = content,
+		LayoutOrder = nextOrder(tab),
+		Parent = tab.page,
 	})
 end
 
-local function addToggle(text, callback)
+local function addInfo(tab, text, size, transparency)
+	label({
+		Text = text,
+		TextSize = size or 13,
+		TextTransparency = transparency or 0.1,
+		TextWrapped = true,
+		Size = UDim2.new(1, 0, 0, (size or 13) + 8),
+		LayoutOrder = nextOrder(tab),
+		Parent = tab.page,
+	})
+end
+
+local function addToggle(tab, text, callback)
 	local row = new("Frame", {
 		Size = UDim2.new(1, 0, 0, 42),
-		LayoutOrder = nextOrder(),
-		Parent = content,
+		LayoutOrder = nextOrder(tab),
+		Parent = tab.page,
 	})
-	glass(row, 14, false)
+	glass(row, 14, 0.84)
+	hoverable(row, 0.84, 0.76)
 
 	label({
 		Text = text,
@@ -247,11 +422,11 @@ local function addToggle(text, callback)
 	function api.Set(v, silent)
 		state = v
 		if v then
-			tween(track, { BackgroundColor3 = Color3.fromRGB(110, 200, 255), BackgroundTransparency = 0.15 })
-			tween(knob, { Position = UDim2.new(1, -21, 0.5, -9) })
+			tween(track, { BackgroundColor3 = Color3.fromRGB(110, 200, 255), BackgroundTransparency = 0.15 }, 0.25)
+			tween(knob, { Position = UDim2.new(1, -21, 0.5, -9) }, 0.3, Enum.EasingStyle.Back)
 		else
-			tween(track, { BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.7 })
-			tween(knob, { Position = UDim2.new(0, 3, 0.5, -9) })
+			tween(track, { BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.7 }, 0.25)
+			tween(knob, { Position = UDim2.new(0, 3, 0.5, -9) }, 0.3, Enum.EasingStyle.Back)
 		end
 		if not silent then
 			pcall(callback, v)
@@ -269,13 +444,14 @@ local function addToggle(text, callback)
 	return api
 end
 
-local function addSlider(text, default, min, max, callback)
+local function addSlider(tab, text, default, min, max, callback)
 	local row = new("Frame", {
 		Size = UDim2.new(1, 0, 0, 58),
-		LayoutOrder = nextOrder(),
-		Parent = content,
+		LayoutOrder = nextOrder(tab),
+		Parent = tab.page,
 	})
-	glass(row, 14, false)
+	glass(row, 14, 0.84)
+	hoverable(row, 0.84, 0.76)
 
 	label({
 		Text = text,
@@ -303,8 +479,10 @@ local function addSlider(text, default, min, max, callback)
 	})
 	new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = track })
 
+	local startRel = (default - min) / (max - min)
+
 	local fill = new("Frame", {
-		Size = UDim2.new((default - min) / (max - min), 0, 1, 0),
+		Size = UDim2.new(startRel, 0, 1, 0),
 		BackgroundColor3 = Color3.fromRGB(110, 200, 255),
 		BackgroundTransparency = 0.1,
 		BorderSizePixel = 0,
@@ -312,11 +490,22 @@ local function addSlider(text, default, min, max, callback)
 	})
 	new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = fill })
 
+	local knob = new("Frame", {
+		Size = UDim2.new(0, 14, 0, 14),
+		Position = UDim2.new(startRel, -7, 0.5, -7),
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		BorderSizePixel = 0,
+		Parent = track,
+	})
+	new("UICorner", { CornerRadius = UDim.new(1, 0), Parent = knob })
+	local knobScale = new("UIScale", { Scale = 1, Parent = knob })
+
 	local sliding = false
 	local function update(x)
 		local rel = math.clamp((x - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
 		local v = math.floor(min + (max - min) * rel + 0.5)
 		fill.Size = UDim2.new(rel, 0, 1, 0)
+		knob.Position = UDim2.new(rel, -7, 0.5, -7)
 		valueLabel.Text = tostring(v)
 		pcall(callback, v)
 	end
@@ -324,6 +513,7 @@ local function addSlider(text, default, min, max, callback)
 	bind(track.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 			sliding = true
+			tween(knobScale, { Scale = 1.35 }, 0.15, Enum.EasingStyle.Back)
 			update(input.Position.X)
 		end
 	end))
@@ -334,25 +524,29 @@ local function addSlider(text, default, min, max, callback)
 	end))
 	bind(UIS.InputEnded:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			sliding = false
+			if sliding then
+				sliding = false
+				tween(knobScale, { Scale = 1 }, 0.2)
+			end
 		end
 	end))
 end
 
 local listeningForKey = false
 
-local function addKeybind(text, default, onChange)
+local function addKeybind(tab, text, default, onChange)
 	local row = new("Frame", {
 		Size = UDim2.new(1, 0, 0, 42),
-		LayoutOrder = nextOrder(),
-		Parent = content,
+		LayoutOrder = nextOrder(tab),
+		Parent = tab.page,
 	})
-	glass(row, 14, false)
+	glass(row, 14, 0.84)
+	hoverable(row, 0.84, 0.76)
 
 	label({
 		Text = text,
 		Position = UDim2.new(0, 14, 0, 0),
-		Size = UDim2.new(1, -120, 1, 0),
+		Size = UDim2.new(1, -130, 1, 0),
 		Parent = row,
 	})
 
@@ -363,11 +557,12 @@ local function addKeybind(text, default, onChange)
 		TextSize = 12,
 		TextColor3 = Color3.new(1, 1, 1),
 		AutoButtonColor = false,
-		Size = UDim2.new(0, 84, 0, 26),
-		Position = UDim2.new(1, -98, 0.5, -13),
+		Size = UDim2.new(0, 100, 0, 26),
+		Position = UDim2.new(1, -112, 0.5, -13),
 		Parent = row,
 	})
-	glass(btn, 13, false)
+	glass(btn, 13, 0.84)
+	pressable(btn)
 
 	bind(btn.MouseButton1Click:Connect(function()
 		listeningForKey = true
@@ -517,65 +712,114 @@ end
 ----------------------------------------------------------------
 -- Build menu
 ----------------------------------------------------------------
-addSection("Movement")
+local movementTab = createTab("Movement")
+local settingsTab = createTab("Settings")
+local aboutTab = createTab("About")
 
-flyToggle = addToggle("Fly", function(on)
+-- Movement
+addSection(movementTab, "Flight")
+flyToggle = addToggle(movementTab, "Fly", function(on)
 	if on then
 		startFly()
 	else
 		stopFly()
 	end
 end)
-
-addSlider("Fly Speed", flySpeed, 10, 150, function(v)
+addSlider(movementTab, "Fly Speed", flySpeed, 10, 150, function(v)
 	flySpeed = v
 end)
 
-addToggle("Infinite Jump", setInfiniteJump)
-
-addToggle("WalkSpeed", setWalkSpeed)
-
-addSlider("Walk Speed Value", walkSpeed, 16, 150, function(v)
+addSection(movementTab, "Ground")
+addToggle(movementTab, "Infinite Jump", setInfiniteJump)
+addToggle(movementTab, "WalkSpeed", setWalkSpeed)
+addSlider(movementTab, "Walk Speed Value", walkSpeed, 16, 150, function(v)
 	walkSpeed = v
 end)
 
-addSection("Interface")
+-- Settings
+local isOpen = false
+local blurToggle
 
-local blurToggle = addToggle("Glass Blur", function(on)
-	blur.Enabled = on and main.Visible
+addSection(settingsTab, "Interface")
+blurToggle = addToggle(settingsTab, "Glass Blur", function(on)
+	blur.Enabled = on and isOpen
 end)
 
-local footer
-
-local function footerText()
-	return "Made by Gremory  •  v" .. VERSION .. "  •  " .. TOGGLE_KEY.Name .. " to hide"
-end
-
-addKeybind("Hide UI Key", TOGGLE_KEY, function(key)
+local hintLabel
+addKeybind(settingsTab, "Hide UI Key", TOGGLE_KEY, function(key)
 	TOGGLE_KEY = key
-	if footer then
-		footer.Text = footerText()
+	if hintLabel then
+		hintLabel.Text = "Press " .. TOGGLE_KEY.Name .. " to hide or show the menu."
 	end
 end)
 
-footer = label({
-	Text = footerText(),
-	TextSize = 11,
+hintLabel = label({
+	Text = "Press " .. TOGGLE_KEY.Name .. " to hide or show the menu.",
+	TextSize = 12,
 	TextTransparency = 0.3,
-	TextXAlignment = Enum.TextXAlignment.Center,
+	TextWrapped = true,
 	Size = UDim2.new(1, 0, 0, 20),
-	LayoutOrder = nextOrder(),
-	Parent = content,
+	LayoutOrder = nextOrder(settingsTab),
+	Parent = settingsTab.page,
 })
 
+-- About
+addSection(aboutTab, "Gremory Hub")
+addInfo(aboutTab, "Made by Gremory", 15, 0)
+addInfo(aboutTab, "Version " .. VERSION, 13, 0.2)
+addInfo(aboutTab, "Fly, Infinite Jump and WalkSpeed with a liquid glass menu.", 12, 0.3)
+
 ----------------------------------------------------------------
--- Show / hide, respawn, cleanup
+-- Open / close animation + floating button
 ----------------------------------------------------------------
+local openToken = 0
+local function setOpen(open)
+	openToken = openToken + 1
+	local token = openToken
+	isOpen = open
+	blur.Enabled = blurToggle.Get() and open
+
+	if open then
+		main.Visible = true
+		tween(mainScale, { Scale = 1 }, 0.35, Enum.EasingStyle.Back)
+		tween(main, { GroupTransparency = 0 }, 0.25)
+	else
+		tween(mainScale, { Scale = 0.9 }, 0.2)
+		tween(main, { GroupTransparency = 1 }, 0.2)
+		task.delay(0.22, function()
+			if token == openToken then
+				main.Visible = false
+			end
+		end)
+	end
+end
+
+-- Small round button so the menu can always be reopened (works on mobile too)
+local fab = new("TextButton", {
+	Text = "G",
+	Font = Enum.Font.GothamBold,
+	TextSize = 16,
+	TextColor3 = Color3.new(1, 1, 1),
+	AutoButtonColor = false,
+	Size = UDim2.new(0, 38, 0, 38),
+	Position = UDim2.new(0, 12, 0.5, -19),
+	Parent = gui,
+})
+glass(fab, 19, 0.7)
+pressable(fab)
+hoverable(fab, 0.7, 0.55)
+bind(fab.MouseButton1Click:Connect(function()
+	setOpen(not isOpen)
+end))
+
+bind(hideBtn.MouseButton1Click:Connect(function()
+	setOpen(false)
+end))
+
 bind(UIS.InputBegan:Connect(function(input, processed)
 	if processed or listeningForKey then return end
 	if input.KeyCode == TOGGLE_KEY then
-		main.Visible = not main.Visible
-		blur.Enabled = blurToggle.Get() and main.Visible
+		setOpen(not isOpen)
 	end
 end))
 
@@ -601,3 +845,7 @@ bind(closeBtn.MouseButton1Click:Connect(cleanup))
 if getgenv then
 	getgenv().GremoryGlassCleanup = cleanup
 end
+
+-- Start on the first tab and play the opening animation
+selectTab(movementTab)
+setOpen(true)
