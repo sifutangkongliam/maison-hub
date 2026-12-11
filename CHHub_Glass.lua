@@ -1,10 +1,10 @@
 --[[
 	Gremory Glass Hub
-	Features: Fly, Infinite Jump
+	Features: Fly, Infinite Jump, WalkSpeed, custom hide key
 	UI: custom liquid-glass style (no external library)
 ]]
 
-local VERSION = "1.0.0"
+local VERSION = "1.1.0"
 local TOGGLE_KEY = Enum.KeyCode.F
 
 local Players = game:GetService("Players")
@@ -339,6 +339,56 @@ local function addSlider(text, default, min, max, callback)
 	end))
 end
 
+local listeningForKey = false
+
+local function addKeybind(text, default, onChange)
+	local row = new("Frame", {
+		Size = UDim2.new(1, 0, 0, 42),
+		LayoutOrder = nextOrder(),
+		Parent = content,
+	})
+	glass(row, 14, false)
+
+	label({
+		Text = text,
+		Position = UDim2.new(0, 14, 0, 0),
+		Size = UDim2.new(1, -120, 1, 0),
+		Parent = row,
+	})
+
+	local current = default
+	local btn = new("TextButton", {
+		Text = current.Name,
+		Font = Enum.Font.GothamMedium,
+		TextSize = 12,
+		TextColor3 = Color3.new(1, 1, 1),
+		AutoButtonColor = false,
+		Size = UDim2.new(0, 84, 0, 26),
+		Position = UDim2.new(1, -98, 0.5, -13),
+		Parent = row,
+	})
+	glass(btn, 13, false)
+
+	bind(btn.MouseButton1Click:Connect(function()
+		listeningForKey = true
+		btn.Text = "Press a key..."
+	end))
+
+	bind(UIS.InputBegan:Connect(function(input)
+		if not listeningForKey then return end
+		if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
+		if input.KeyCode ~= Enum.KeyCode.Escape then
+			current = input.KeyCode
+			pcall(onChange, current)
+		end
+		btn.Text = current.Name
+		-- clear after this frame so the same key press does not also trigger the hide handler
+		task.defer(function()
+			listeningForKey = false
+		end)
+	end))
+end
+
 ----------------------------------------------------------------
 -- Feature: Fly  (WASD = move, Space = up, LeftShift = down)
 ----------------------------------------------------------------
@@ -432,6 +482,39 @@ local function setInfiniteJump(on)
 end
 
 ----------------------------------------------------------------
+-- Feature: WalkSpeed
+----------------------------------------------------------------
+local walkSpeed = 32
+local originalSpeed = 16
+local walkConn
+
+local function setWalkSpeed(on)
+	if walkConn then
+		walkConn:Disconnect()
+		walkConn = nil
+	end
+
+	local chr = lp.Character
+	local hum = chr and chr:FindFirstChildOfClass("Humanoid")
+
+	if on then
+		if hum then
+			originalSpeed = hum.WalkSpeed
+		end
+		-- re-apply every frame in case the game resets it
+		walkConn = RunService.Heartbeat:Connect(function()
+			local c = lp.Character
+			local h = c and c:FindFirstChildOfClass("Humanoid")
+			if h then
+				h.WalkSpeed = walkSpeed
+			end
+		end)
+	elseif hum then
+		hum.WalkSpeed = originalSpeed
+	end
+end
+
+----------------------------------------------------------------
 -- Build menu
 ----------------------------------------------------------------
 addSection("Movement")
@@ -450,14 +533,33 @@ end)
 
 addToggle("Infinite Jump", setInfiniteJump)
 
+addToggle("WalkSpeed", setWalkSpeed)
+
+addSlider("Walk Speed Value", walkSpeed, 16, 150, function(v)
+	walkSpeed = v
+end)
+
 addSection("Interface")
 
 local blurToggle = addToggle("Glass Blur", function(on)
 	blur.Enabled = on and main.Visible
 end)
 
-local footer = label({
-	Text = "Made by Gremory  •  v" .. VERSION .. "  •  " .. TOGGLE_KEY.Name .. " to hide",
+local footer
+
+local function footerText()
+	return "Made by Gremory  •  v" .. VERSION .. "  •  " .. TOGGLE_KEY.Name .. " to hide"
+end
+
+addKeybind("Hide UI Key", TOGGLE_KEY, function(key)
+	TOGGLE_KEY = key
+	if footer then
+		footer.Text = footerText()
+	end
+end)
+
+footer = label({
+	Text = footerText(),
 	TextSize = 11,
 	TextTransparency = 0.3,
 	TextXAlignment = Enum.TextXAlignment.Center,
@@ -470,7 +572,7 @@ local footer = label({
 -- Show / hide, respawn, cleanup
 ----------------------------------------------------------------
 bind(UIS.InputBegan:Connect(function(input, processed)
-	if processed then return end
+	if processed or listeningForKey then return end
 	if input.KeyCode == TOGGLE_KEY then
 		main.Visible = not main.Visible
 		blur.Enabled = blurToggle.Get() and main.Visible
@@ -485,6 +587,7 @@ end))
 local function cleanup()
 	stopFly()
 	setInfiniteJump(false)
+	setWalkSpeed(false)
 	for _, c in ipairs(connections) do
 		pcall(function() c:Disconnect() end)
 	end
