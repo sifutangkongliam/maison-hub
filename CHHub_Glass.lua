@@ -189,7 +189,7 @@ new("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new
 
 local order = 0
 local function nextOrder()
-	order += 1
+	order = order + 1
 	return order
 end
 
@@ -379,7 +379,7 @@ local function startFly()
 
 	flyVelocity = Instance.new("BodyVelocity")
 	flyVelocity.MaxForce = Vector3.new(9e9, 9e9, 9e9)
-	flyVelocity.Velocity = Vector3.zero
+	flyVelocity.Velocity = Vector3.new(0, 0, 0)
 	flyVelocity.Parent = hrp
 
 	flyGyro = Instance.new("BodyGyro")
@@ -392,21 +392,21 @@ local function startFly()
 
 	flyConn = RunService.RenderStepped:Connect(function()
 		local cam = workspace.CurrentCamera
-		local dir = Vector3.zero
+		local dir = Vector3.new(0, 0, 0)
 
-		if UIS:IsKeyDown(Enum.KeyCode.W) then dir += cam.CFrame.LookVector end
-		if UIS:IsKeyDown(Enum.KeyCode.S) then dir -= cam.CFrame.LookVector end
-		if UIS:IsKeyDown(Enum.KeyCode.D) then dir += cam.CFrame.RightVector end
-		if UIS:IsKeyDown(Enum.KeyCode.A) then dir -= cam.CFrame.RightVector end
-		if UIS:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.new(0, 1, 0) end
-		if UIS:IsKeyDown(Enum.KeyCode.LeftShift) then dir -= Vector3.new(0, 1, 0) end
+		if UIS:IsKeyDown(Enum.KeyCode.W) then dir = dir + cam.CFrame.LookVector end
+		if UIS:IsKeyDown(Enum.KeyCode.S) then dir = dir - cam.CFrame.LookVector end
+		if UIS:IsKeyDown(Enum.KeyCode.D) then dir = dir + cam.CFrame.RightVector end
+		if UIS:IsKeyDown(Enum.KeyCode.A) then dir = dir - cam.CFrame.RightVector end
+		if UIS:IsKeyDown(Enum.KeyCode.Space) then dir = dir + Vector3.new(0, 1, 0) end
+		if UIS:IsKeyDown(Enum.KeyCode.LeftShift) then dir = dir - Vector3.new(0, 1, 0) end
 
 		-- Touch / joystick fallback (flat movement only)
 		if dir.Magnitude == 0 and hum.MoveDirection.Magnitude > 0 then
 			dir = hum.MoveDirection
 		end
 
-		flyVelocity.Velocity = dir.Magnitude > 0 and dir.Unit * flySpeed or Vector3.zero
+		flyVelocity.Velocity = dir.Magnitude > 0 and dir.Unit * flySpeed or Vector3.new(0, 0, 0)
 		flyGyro.CFrame = cam.CFrame
 	end)
 end
@@ -488,7 +488,7 @@ local function cleanup()
 	for _, c in ipairs(connections) do
 		pcall(function() c:Disconnect() end)
 	end
-	table.clear(connections)
+	connections = {}
 	pcall(function() blur:Destroy() end)
 	pcall(function() gui:Destroy() end)
 end
